@@ -1,38 +1,55 @@
 # buscarro.back
 
-Back-end em .NET para uma Web API de consulta e normalizacao de veiculos vindos de provedores externos.
+O BusCarro é um sistema de busca de anúncios de veículos. Este repositório contém a Web API em .NET e o serviço que coleta, normaliza e publica os anúncios de provedores externos.
 
-O projeto segue Clean Architecture, CQRS e MediatR:
+## Guia rápido para a banca
 
-Autenticacao com JWT, refresh token e Google. Configure `Jwt__Issuer`, `Jwt__Audience`, `Jwt__Secret` (minimo 32 bytes), `Google__ClientId` e as origens exatas em `Auth__AllowedOrigins__0` e `Cors__AllowedOrigins__0`. Fora de Development, a API exige certificado PFX com chave privada para Data Protection e a senha correspondente. Use ambiente ou secret store; veja os nomes de configuracao no [exemplo da API](deploy/aws/api.env.example), sem publicar credenciais.
+A busca é pública. Entre em uma conta para salvar e consultar favoritos. [Abrir a demonstração do BusCarro](https://www.buscarro.app)
 
-A unica origem permitida do front-end e `https://www.buscarro.app`. Na AWS, configure `Auth__AllowedOrigins__0` e `Cors__AllowedOrigins__0` com essa URL no `api.env` existente e remova indices adicionais antigos (`__1`, `__2`, etc.), se houver. Recrie o container da API (`sudo docker compose up -d --force-recreate api`, na pasta de deploy). Alterar apenas o exemplo ou o appsettings nao atualiza o ambiente publicado; variaveis de ambiente sobrescrevem os indices correspondentes do JSON. No desenvolvimento local, remova tambem origens antigas de User Secrets ou de outras configuracoes que sobrescrevam essas listas.
+1. Busque um modelo de veículo. A página deve listar os anúncios correspondentes disponíveis no catálogo.
+2. Aplique um filtro, como fabricante ou faixa de preço. Os anúncios exibidos devem respeitar o filtro selecionado.
+3. Entre em uma conta, salve um anúncio e abra a lista de favoritos. O anúncio salvo deve aparecer na lista.
 
-Cookies de CSRF, refresh e vinculo do login Google usam `SameSite=None; Secure; HttpOnly; Path=/`, sem `Domain`, para permitir chamadas entre sites como `www.buscarro.app` e `buscarro.duckdns.org`. O front deve usar `credentials: "include"`, obter o token em `GET /api/auth/csrf` e enviar `X-CSRF-Token` e `Content-Type: application/json` nos POSTs de autenticacao. A validacao de origem e do token CSRF permanece obrigatoria. A alteracao de SameSite requer publicar uma nova imagem da API; ela nao e configurada pelo `api.env`. Apos o deploy, obtenha novamente o token CSRF e valide os cookies no navegador. Politicas de bloqueio de cookies de terceiros ainda podem impedir seu armazenamento; publicar a API em HTTPS sob `api.buscarro.app` e uma alternativa para manter front e API no mesmo site.
+Para compilar o projeto e rodar os testes padrão com o SDK .NET 9, siga os comandos na seção [Restaurar, compilar e testar](#restaurar-compilar-e-testar).
 
-- `src/Buscarro.Api`: controllers, configuracoes e entrada HTTP.
-- `src/Buscarro.Application`: commands, queries, handlers, DTOs e interfaces de aplicacao.
-- `src/Buscarro.Domain`: entidades e interfaces do dominio.
-- `src/Buscarro.Infrastructure`: integracoes externas, persistencia, repositories, contracts e Unit of Work.
-- `src/Buscarro.CarzinSeedSync`: carga manual do catalogo Carzin no banco.
-- `tests/Buscarro.Tests`: testes unitarios, de integracao e de seguranca de configuracao.
+Para experimentar a busca localmente, execute `GET /api/Vehicles` pelo Swagger. Uma busca com resultados requer um catálogo publicado no PostgreSQL. Para carregar anúncios dos dois provedores em um banco vazio, aplique as migrations e configure as credenciais da Carzin e da AutoDev. Consulte [Criar ou atualizar o banco](#criar-ou-atualizar-o-banco), [Rodar SeedSync Carzin](#rodar-seedsync-carzin), [Rodar o sincronizador versionado de catálogo](#rodar-o-sincronizador-versionado-de-catálogo) e [Rodar a API localmente](#rodar-a-api-localmente).
+
+## Arquitetura
+
+O projeto segue Clean Architecture, CQRS e MediatR.
+
+- `src/Buscarro.Api`: controllers, configurações e entrada HTTP.
+- `src/Buscarro.Application`: commands, queries, handlers, DTOs e interfaces de aplicação.
+- `src/Buscarro.Domain`: entidades e interfaces do domínio.
+- `src/Buscarro.Infrastructure`: integrações externas, persistência, repositories, contracts e Unit of Work.
+- `src/Buscarro.CarzinSeedSync` preenche as correspondências de fabricantes, modelos e versões da Carzin.
+- `src/Buscarro.CatalogSync.Worker` coleta anúncios da Carzin e da AutoDev e publica o catálogo no PostgreSQL.
+- `tests/Buscarro.Tests`: testes unitários, de integração e de segurança de configuração.
+
+## Autenticação e configuração do front-end
+
+Autenticação com JWT, refresh token e Google. Configure `Jwt__Issuer`, `Jwt__Audience`, `Jwt__Secret` (mínimo de 32 bytes), `Google__ClientId` e as origens exatas em `Auth__AllowedOrigins__0` e `Cors__AllowedOrigins__0`. Fora de Development, a API exige certificado PFX com chave privada para Data Protection e a senha correspondente. Use variáveis de ambiente ou um gerenciador de segredos. Consulte os nomes de configuração no [exemplo da API](deploy/aws/api.env.example).
+
+A única origem permitida do front-end é `https://www.buscarro.app`. Na AWS, configure `Auth__AllowedOrigins__0` e `Cors__AllowedOrigins__0` com essa URL no `api.env` existente e remova índices adicionais antigos (`__1`, `__2`, etc.), se houver. Recrie o contêiner da API com `sudo docker compose up -d --force-recreate api` na pasta de deploy. Para atualizar o ambiente publicado, edite as variáveis de ambiente, que sobrescrevem os índices correspondentes do JSON. No desenvolvimento local, remova também origens antigas de User Secrets ou de outras configurações que sobrescrevam essas listas.
+
+Cookies de CSRF, refresh e vínculo do login Google usam `SameSite=None; Secure; HttpOnly; Path=/`, sem `Domain`, para permitir chamadas entre sites como `www.buscarro.app` e `buscarro.duckdns.org`. O front-end deve usar `credentials: "include"`, obter o token em `GET /api/auth/csrf` e enviar `X-CSRF-Token` e `Content-Type: application/json` nos POSTs de autenticação. A validação de origem e do token CSRF permanece obrigatória. Para alterar SameSite, publique uma nova imagem da API. Após o deploy, obtenha novamente o token CSRF e valide os cookies no navegador. Políticas de bloqueio de cookies de terceiros ainda podem impedir seu armazenamento. Publicar a API em HTTPS sob `api.buscarro.app` é uma alternativa para manter o front-end e a API no mesmo site.
 
 ## Requisitos
 
 - [Git](https://git-scm.com/downloads).
 - [.NET SDK 9.0](https://dotnet.microsoft.com/download).
-- PostgreSQL local ou container privado na EC2 AWS da faculdade.
-- Ferramenta do Entity Framework Core:
+- PostgreSQL local ou em contêiner privado na EC2 da faculdade.
+- Ferramenta do Entity Framework Core 9.0.11.
 
 ```powershell
-dotnet tool install --global dotnet-ef
+dotnet tool install --global dotnet-ef --version 9.0.11
 ```
 
-## Configuracao do banco
+## Configuração do banco
 
 O projeto usa PostgreSQL via Npgsql.
 
-Para desenvolvimento local, configure `src/Buscarro.Api/appsettings.Development.json` ou variaveis de ambiente:
+Para desenvolvimento local, configure `src/Buscarro.Api/appsettings.Development.json` ou variáveis de ambiente:
 
 ```json
 "ConnectionStrings": {
@@ -40,48 +57,54 @@ Para desenvolvimento local, configure `src/Buscarro.Api/appsettings.Development.
 }
 ```
 
-Na AWS, use `ConnectionStrings__BuscarroDb` Npgsql com `Host=postgres`; não configure `DATABASE_URL`. Use os arquivos de ambiente de exemplo em [deploy/aws](deploy/aws).
+Na AWS, use uma string Npgsql em `ConnectionStrings__BuscarroDb` com `Host=postgres` e deixe `DATABASE_URL` sem definição. Consulte os arquivos de ambiente de exemplo em [deploy/aws](deploy/aws).
 
 ## Restaurar, compilar e testar
 
+Execute na raiz do repositório. `Buscarro.sln` contém a aplicação e seus testes. `Buscarro.Benchmarks.sln` reúne os projetos de benchmark.
+
 ```powershell
-dotnet restore
+dotnet restore .\Buscarro.sln
 dotnet build .\Buscarro.sln --no-restore
 dotnet test .\tests\Buscarro.Tests\Buscarro.Tests.csproj --no-restore
 ```
 
-### Gate opcional de integracao PostgreSQL
+### Testes de integração com PostgreSQL
 
-Os testes padrao usam EF Core InMemory para comportamento e inspecionam o modelo/DDL gerado. Eles nao provam locks `FOR UPDATE`, advisory locks, concorrencia, `jsonb`, `tsvector` nem constraints executadas pelo PostgreSQL.
+Os testes sem PostgreSQL incluem casos com EF Core InMemory e verificações do modelo e do DDL gerado. Os testes da categoria `PostgreSqlIntegration` usam PostgreSQL real para verificar migrations, restrições, índice GIN, locks, concorrência e fluxos de catálogo e autenticação.
 
-O teste com trait `PostgreSqlIntegration` aplica as migrations e inspeciona constraints e o indice GIN em um banco real. Use exclusivamente um banco de teste descartavel:
+Crie um banco local descartável com `test` no nome e use uma conta com permissão para criar esquemas. A fixture cria e remove um esquema isolado por teste. Ajuste o usuário e a senha do exemplo à sua instância local.
 
 ```powershell
-$env:TEST_DATABASE_URL="postgresql://USER:PASSWORD@HOST/DATABASE_TESTE_DESCARTAVEL"
+$env:RUN_POSTGRES_INTEGRATION_TESTS = "true"
+$env:TEST_DATABASE_URL = "Host=localhost;Port=5432;Database=buscarro_test;Username=buscarro_test;Password=SUBSTITUA_PELA_SENHA_LOCAL"
 dotnet test .\tests\Buscarro.Tests\Buscarro.Tests.csproj --filter "Category=PostgreSqlIntegration"
 ```
 
-Se `TEST_DATABASE_URL` estiver ausente, o teste aparece explicitamente como ignorado com a mensagem `integracao PostgreSQL real NAO EXECUTADA`; essa ausencia nao deve ser reportada como cobertura de integracao aprovada.
+O xUnit marca esses testes como ignorados com a mensagem `Integracao PostgreSQL real NAO EXECUTADA` e o motivo quando `RUN_POSTGRES_INTEGRATION_TESTS` está ausente ou tem valor diferente de `true`, quando `TEST_DATABASE_URL` está ausente ou é inválida, quando o nome do banco não contém `test` ou quando o host é remoto sem `ALLOW_REMOTE_TEST_DATABASE=true`. Se a configuração passar pela validação e a conexão falhar, o teste falha.
+
+O GitHub Actions habilita esses testes com um serviço PostgreSQL dedicado no [workflow de verificação e deploy](.github/workflows/deploy-ec2.yml).
 
 ### Contrato transacional e retries
 
-`IUnitOfWork.ExecuteInTransactionAsync` pode repetir uma tentativa que falhe antes do commit. Por isso, o delegate deve reler entidades e agregados do `DbContext` em cada invocacao, sem reutilizar referencias capturadas de uma tentativa anterior.
+`IUnitOfWork.ExecuteInTransactionAsync` pode repetir uma tentativa que falhe antes do commit. Por isso, o delegate deve reler as entidades e os agregados do `DbContext` em cada invocação, sem reutilizar referências capturadas de uma tentativa anterior.
 
-Uma excecao de `CommitAsync` tem resultado desconhecido: a infraestrutura limpa o tracker e lanca `TransactionCommitOutcomeUnknownException`, sem retry automatico. O chamador deve reconciliar o estado persistido por uma chave de idempotencia (por exemplo, a geracao/publicacao alvo) antes de decidir qualquer nova tentativa. Essa politica nao afirma que o commit falhou nem que foi concluido.
+Uma exceção de `CommitAsync` deixa o resultado do commit desconhecido. A infraestrutura limpa o tracker e lança `TransactionCommitOutcomeUnknownException`, sem repetição automática. O chamador deve reconciliar o estado persistido por uma chave de idempotência, como a geração ou a publicação de destino, antes de decidir se deve tentar novamente.
 
 ## Criar ou atualizar o banco
 
-Local:
+Para aplicar as migrations localmente, informe a conexão de desenvolvimento por variável de ambiente. Se `DATABASE_URL` estiver definida, ela tem precedência para a ferramenta do EF Core.
 
 ```powershell
+$env:ConnectionStrings__BuscarroDb = "Host=localhost;Port=5432;Database=BuscarroDb;Username=postgres;Password=SUBSTITUA_PELA_SENHA_LOCAL"
 dotnet ef database update --project .\src\Buscarro.Infrastructure\Buscarro.Infrastructure.csproj --startup-project .\src\Buscarro.Api\Buscarro.Api.csproj
 ```
 
-Na EC2, execute `docker compose --profile maintenance run --rm migrate` no diretorio de implantacao, com PostgreSQL healthy e `migrate.env` configurado. Faca backup antes de atualizar um banco existente.
+Na EC2, execute `docker compose --profile maintenance run --rm migrate` no diretório de implantação, com o PostgreSQL pronto para conexões e o `migrate.env` configurado. Faça backup antes de atualizar um banco existente.
 
 ## Rodar SeedSync Carzin
 
-Configure as variaveis e execute o projeto de seed:
+Execute o SeedSync antes da primeira sincronização de anúncios da Carzin. Ele preenche no PostgreSQL as correspondências entre códigos e nomes de fabricantes, modelos e versões da Carzin.
 
 ```powershell
 $env:DATABASE_URL="postgresql://USER:PASSWORD@HOST/DATABASE"
@@ -100,9 +123,11 @@ dotnet run --project .\src\Buscarro.CarzinSeedSync\Buscarro.CarzinSeedSync.cspro
 dotnet run --project .\src\Buscarro.Api\Buscarro.Api.csproj
 ```
 
-## Rodar o sincronizador versionado de catalogo
+O perfil padrão `http` atende em `http://localhost:5294`. Para habilitar também `https://localhost:7175`, acrescente `--launch-profile https` ao comando. Em Development, o Swagger fica em `/swagger`. Os endpoints de saúde são `/health/live` e `/health/ready`.
 
-O catalogo online e alimentado por um Worker separado. A API nao agenda nem hospeda sincronizacoes. Configure os segredos somente no ambiente e execute:
+## Rodar o sincronizador versionado de catálogo
+
+O Worker coleta anúncios da Carzin e da AutoDev, valida as cargas e publica o catálogo no PostgreSQL. Configure os segredos no ambiente antes de executá-lo.
 
 ```powershell
 $env:DATABASE_URL="postgresql://USER:PASSWORD@HOST/DATABASE"
@@ -113,15 +138,17 @@ $env:AutoDev__ApiKey="CHAVE_DA_AUTODEV"
 dotnet run --project .\src\Buscarro.CatalogSync.Worker\Buscarro.CatalogSync.Worker.csproj -c Release
 ```
 
-Por padrao, a primeira sincronizacao comeca apos 15 segundos, repete Carzin a cada 24 horas e AutoDev a cada 48 horas e a limpeza roda a cada 24 horas. Cada provider e processado sequencialmente por comandos MediatR. Um advisory lock de sessao impede duas sincronizacoes simultaneas do mesmo provider.
+Por padrão, a primeira sincronização começa após 15 segundos. O Worker sincroniza a Carzin a cada 24 horas e a AutoDev a cada 48 horas. A limpeza roda a cada 24 horas. O Worker processa os provedores em sequência por meio de comandos MediatR. Um advisory lock de sessão impede duas sincronizações simultâneas do mesmo provedor.
 
-O Worker consulta `POST /api/classified-search` da Carzin, com `token`, `type=1`, `page` e `results`, e `GET /listings` da AutoDev, com paginacao e autenticacao por API key. Para AutoDev, converte precos de USD para BRL usando a cotacao de venda PTAX mais recente valida do Banco Central e quilometragem de milhas para quilometros. Grava lotes via PostgreSQL binary COPY, valida a geracao completa e so entao publica a nova versao. Falhas anteriores ao estado `Ready` ficam registradas como `Failed`; falhas de publicacao preservam a geracao `Ready` para reconciliacao.
+O Worker consulta `POST /api/classified-search` da Carzin, com `token`, `type=1`, `page` e `results`, e `GET /listings` da AutoDev, com paginação e autenticação por chave de API. Para a AutoDev, converte preços de USD para BRL com a cotação de venda PTAX válida mais recente do Banco Central e converte a quilometragem de milhas para quilômetros. Grava lotes com o `COPY` binário do PostgreSQL e publica a nova versão após validar a geração completa. Falhas anteriores ao estado `Ready` ficam registradas como `Failed`. Falhas de publicação preservam a geração `Ready` para reconciliação.
 
-Anuncios AutoDev precisam informar cidade **e** estado no proprio anuncio. Valores nulos, vazios ou somente espacos sao rejeitados pelo normalizador antes da gravacao, com motivos `autodev_city_missing` e `autodev_state_missing` no resumo de validacao da geracao. Essa regra nao altera os demais providers, nao verifica a disponibilidade HTTP das fotos e nao apaga registros ja publicados. Ela passa a valer nas proximas sincronizacoes do Worker atualizado. Se a carga ficar sem itens validos ou perder mais de 50% dos itens validos da versao anterior (limite padrao configuravel), a publicacao e bloqueada e o catalogo anterior permanece ativo; nao desabilite essa protecao para forcar uma limpeza.
+Anúncios da AutoDev precisam informar cidade **e** estado. Antes da gravação, o normalizador rejeita valores nulos, vazios ou compostos apenas por espaços e registra os motivos `autodev_city_missing` e `autodev_state_missing` no resumo da validação. A regra se aplica aos anúncios da AutoDev nas próximas sincronizações do Worker atualizado, sem verificar a disponibilidade HTTP das fotos ou excluir registros já publicados. Se a carga ficar sem itens válidos ou perder mais de 50% dos itens válidos da versão anterior, o Worker bloqueia a publicação e mantém o catálogo anterior ativo. Esse percentual é o limite padrão configurável. Mantenha essa proteção ativa durante limpezas.
 
-Antes de sincronizar anuncios, execute o `Buscarro.CarzinSeedSync` para preencher a correlacao codigo/nome de fabricantes, modelos e versoes. O Worker carrega essas tabelas e o catalogo persistido de cor, cambio e combustivel uma unica vez por sincronizacao, converte os codigos em memoria e grava em `vehicle_catalog` somente os nomes. A API nunca chama a Carzin: buscas e favoritos usam exclusivamente a publicacao ativa do PostgreSQL.
+No início de cada sincronização da Carzin, o Worker lê as correspondências preenchidas pelo SeedSync e converte em memória os códigos de fabricantes, modelos e versões para os nomes gravados em `vehicle_catalog`.
 
-Na resposta de busca, `publicationId` identifica a versao global e coerente do catalogo. `GenerationId` permanece um conceito interno do Worker para identificar a carga de um provider.
+A API consulta a publicação ativa no PostgreSQL para buscar anúncios e localizar o anúncio ao adicionar um favorito. A listagem de favoritos lê os registros já salvos pelo usuário.
+
+Na resposta de busca, `publicationId` identifica a versão global e coerente do catálogo. O Worker usa `GenerationId` internamente para identificar a carga de um provedor.
 
 Para gerar a imagem dedicada:
 
@@ -129,34 +156,31 @@ Para gerar a imagem dedicada:
 docker build -f Dockerfile.catalog-sync -t buscarro-catalog-sync .
 ```
 
-URLs padrao:
-
-- HTTPS: `https://localhost:7175`
-- HTTP: `http://localhost:5294`
-- Swagger: `https://localhost:7175/swagger` ou `http://localhost:5294/swagger`
-- Health checks: `/health/live` e `/health/ready`
-
 ## Deploy manual na AWS da faculdade
 
-O [Compose de producao](deploy/aws/compose.yaml) executa API, Worker, PostgreSQL e proxy HTTPS Caddy em uma EC2 Ubuntu; migrations e SeedSync ficam no perfil `maintenance`. O frontend continua na Vercel. O deploy automatico gera imagens ARM64 no GitHub Actions e envia por SSH/Tailscale a cada push na `main`, depois da configuracao inicial de secrets e conectividade. Atualiza somente API e Worker, preservando banco e intervalos; migrations e seed continuam manuais. Nao ha provisionamento automatico de infraestrutura AWS.
+O Docker Compose executa a API, o Worker, o PostgreSQL e o proxy HTTPS Caddy em uma EC2 com Ubuntu. As migrations e o SeedSync ficam no perfil `maintenance`. O front-end fica na Vercel. Após configurar os segredos e a conectividade, o deploy automático gera imagens ARM64 no GitHub Actions e as envia por SSH/Tailscale a cada push na `main`. O workflow atualiza apenas a API e o Worker, preservando o banco e os intervalos de sincronização. O provisionamento da AWS, as migrations e o SeedSync são manuais. [Compose de produção](deploy/aws/compose.yaml)
 
-Gere as imagens no Windows com PowerShell 7 e Docker Desktop, usando [Build-AwsPackage.ps1](deploy/aws/scripts/Build-AwsPackage.ps1) com `-Version <versao>` e `-Platform linux/arm64` ou `linux/amd64`, conforme a EC2. Transfira o pacote `artifacts/aws/<versao>` por SCP, importe `images.tar` com `docker load` e configure os arquivos `.env` e `<servico>.env` a partir dos exemplos. Mantenha credenciais e certificado fora do Git.
+Gere as imagens no Windows com PowerShell 7 e Docker Desktop. Passe `-Version <versao>` e `-Platform linux/arm64` ou `linux/amd64`, conforme a EC2. [Script Build-AwsPackage.ps1](deploy/aws/scripts/Build-AwsPackage.ps1)
 
-Para banco novo, inicie `postgres`, execute `migrate`, execute `seed` com os caminhos reais da Carzin e inicie `worker`. Confirme a publicacao de ambos os providers antes de iniciar `api proxy`. Valide HTTPS, `/health/live` e `/health/ready`; so depois altere o destino `/api` na Vercel, preservando caminhos, cookies e headers de autenticacao.
+Transfira o pacote `artifacts/aws/<versao>` por SCP, importe `images.tar` com `docker load` e configure os arquivos `.env` e `<servico>.env` a partir dos exemplos. Mantenha as credenciais e o certificado fora do Git.
 
-Antes de atualizar, faca e teste um backup usando [backup.sh](deploy/aws/scripts/backup.sh); guarde uma copia fora da EC2, junto do PFX e dos segredos de recuperacao. Pare API e Worker durante migrations e preserve volumes e a versao anterior das imagens. Rollback da aplicacao nao desfaz migrations. Nunca execute `docker compose down -v` em producao. Monitore memoria e disco durante as cargas e alinhe qualquer aumento de capacidade com o professor.
+Para um banco novo, inicie `postgres`, execute `migrate`, execute `seed` com os caminhos reais da Carzin e inicie `worker`. Confirme a publicação dos dois provedores antes de iniciar `api` e `proxy`. Valide HTTPS, `/health/live` e `/health/ready`. Só depois altere o destino de `/api` na Vercel, preservando caminhos, cookies e cabeçalhos de autenticação.
 
-## Observacoes
+Antes de atualizar, faça e teste um backup. Guarde uma cópia fora da EC2, junto do PFX e dos segredos de recuperação. [Script backup.sh](deploy/aws/scripts/backup.sh)
+
+Pare a API e o Worker durante as migrations e preserve os volumes e a versão anterior das imagens. O rollback da aplicação mantém as migrations aplicadas. Nunca execute `docker compose down -v` em produção. Monitore a memória e o disco durante as cargas e alinhe qualquer aumento de capacidade com o professor.
+
+## Observações
 
 - Controllers devem permanecer finos e chamar os fluxos via MediatR.
 - DTOs internos ficam em `src/Buscarro.Application/DTOs`.
 - Contracts de provedores externos ficam em `src/Buscarro.Infrastructure/Contracts`.
-- Integracoes externas devem permanecer isoladas em `src/Buscarro.Infrastructure/Providers`.
-- Nao exponha DTOs externos diretamente pela API.
+- Integrações externas devem permanecer isoladas em `src/Buscarro.Infrastructure/Providers`.
+- Não exponha DTOs externos diretamente pela API.
 
 ## Busca por IA e segredos
 
-A rota `POST /api/AiSearch` usa Structured Outputs e converte o prompt em filtros canonicos antes de gerar a URL de busca. Configure a integracao somente por variaveis de ambiente ou um secret store:
+A rota `POST /api/AiSearch` usa Structured Outputs e converte o prompt em filtros canônicos antes de gerar a URL de busca. Configure a integração por variáveis de ambiente ou por um gerenciador de segredos.
 
 ```powershell
 $env:OpenAI__ApiKey="<segredo>"
